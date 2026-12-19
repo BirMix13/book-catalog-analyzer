@@ -65,12 +65,13 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "\nВикористання:")
 	fmt.Fprintf(w, "  %s <підкоманда> [прапорці]\n", appName)
 	fmt.Fprintln(w, "\nПідкоманди:")
-	fmt.Fprintln(w, "  analyze   Згенерувати та проаналізувати каталог книг (--count, --subject, [--seed])")
+	fmt.Fprintln(w, "  analyze   Згенерувати та проаналізувати каталог книг (--count, --subject, [--seed], [--order])")
 	fmt.Fprintln(w, "  help      Показати цю довідку")
 	fmt.Fprintln(w, "  version   Показати версію програми")
 	fmt.Fprintln(w, "\nПриклади:")
 	fmt.Fprintf(w, "  %s analyze --count 20 --subject \"science fiction\"\n", appName)
 	fmt.Fprintf(w, "  %s analyze --count 20 --subject \"science fiction\" --seed 42\n", appName)
+	fmt.Fprintf(w, "  %s analyze --count 20 --subject \"science fiction\" --seed 42 --order pages-desc\n", appName)
 	fmt.Fprintf(w, "  %s analyze -h\n", appName)
 }
 
@@ -83,6 +84,8 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 	count := fs.Int("count", 0, "кількість книг для генерації (від 5 до 100, обов'язковий)")
 	subject := fs.String("subject", "", "книжкова категорія (непорожній рядок до 100 символів, обов'язковий)")
 	seed := fs.Int64("seed", 0, "фіксований seed для відтворюваної генерації (необов'язковий)")
+
+	orderRaw := fs.String("order", string(analyzer.OrderOriginal), "порядок виводу книг: original, pages-asc або pages-desc")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -126,6 +129,12 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 		return exitUsageErr
 	}
 
+	order, err := analyzer.ValidateOrder(*orderRaw)
+	if err != nil {
+		fmt.Fprintf(stderr, "Помилка аргументів: %v\n", err)
+		return exitUsageErr
+	}
+
 	var rawPages []int
 	hasSeed := visited["seed"]
 	if hasSeed {
@@ -155,12 +164,19 @@ func runAnalyze(args []string, stdout, stderr io.Writer) int {
 		return exitRunErr
 	}
 
-	printReport(stdout, report, hasSeed, *seed)
+	rows, err := catalog.BookRows(order)
+	if err != nil {
+		fmt.Fprintf(stderr, "Помилка формування списку книг: %v\n", err)
+		return exitRunErr
+	}
+
+	printReport(stdout, report, hasSeed, *seed, order, rows)
 	return exitOK
+
 }
 
 func printAnalyzeUsage(w io.Writer, fs *flag.FlagSet) {
-	fmt.Fprintf(w, "Використання: %s analyze --count N --subject \"категорія\" [--seed S]\n\n", appName)
+	fmt.Fprintf(w, "Використання: %s analyze --count N --subject \"категорія\" [--seed S] [--order original|pages-asc|pages-desc]\n\n", appName)
 	fmt.Fprintln(w, "Прапорці:")
 	prevOutput := fs.Output()
 	fs.SetOutput(w)
@@ -168,7 +184,7 @@ func printAnalyzeUsage(w io.Writer, fs *flag.FlagSet) {
 	fs.SetOutput(prevOutput)
 }
 
-func printReport(w io.Writer, report analyzer.CatalogReport, hasSeed bool, seed int64) {
+func printReport(w io.Writer, report analyzer.CatalogReport, hasSeed bool, seed int64, order analyzer.SortOrder, rows []analyzer.BookRow) {
 	fmt.Fprintf(w, "=== %s | Варіант 27: Книжковий каталог ===\n", appName)
 	fmt.Fprintf(w, "Категорія (subject): %q\n", report.Subject)
 	if hasSeed {
@@ -205,5 +221,10 @@ func printReport(w io.Writer, report analyzer.CatalogReport, hasSeed bool, seed 
 		for _, dup := range report.Duplicates {
 			fmt.Fprintf(w, "Значення %d стор. повторюється %d раз(и)\n", dup.Pages, dup.Count)
 		}
+	}
+
+	fmt.Fprintf(w, "\n--- Список книг (порядок: %s) ---\n", order)
+	for _, row := range rows {
+		fmt.Fprintf(w, "#%-3d : %4d стор. | %s\n", row.BookNumber, row.Pages, row.Category)
 	}
 }
