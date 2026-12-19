@@ -3,6 +3,7 @@ package analyzer
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -245,4 +246,59 @@ func (c BookCatalog) Analyze() (CatalogReport, error) {
 		BoundaryHits: c.boundaryHits(),
 		Duplicates:   c.duplicateStats(),
 	}, nil
+}
+
+type SortOrder string
+
+const (
+	OrderOriginal  SortOrder = "original"
+	OrderPagesAsc  SortOrder = "pages-asc"
+	OrderPagesDesc SortOrder = "pages-desc"
+)
+
+type BookRow struct {
+	BookNumber int
+	Pages      PageCount
+	Category   SizeCategory
+}
+
+func ValidateOrder(raw string) (SortOrder, error) {
+	switch SortOrder(raw) {
+	case OrderOriginal, OrderPagesAsc, OrderPagesDesc:
+		return SortOrder(raw), nil
+	default:
+		return "", fmt.Errorf("невідомий порядок %q: очікується original, pages-asc або pages-desc", raw)
+	}
+}
+
+func (c BookCatalog) BookRows(order SortOrder) ([]BookRow, error) {
+	if len(c.pages) == 0 {
+		return nil, errors.New("каталог порожній: створіть його через NewBookCatalog")
+	}
+	if _, err := ValidateOrder(string(order)); err != nil {
+		return nil, err
+	}
+
+	rows := make([]BookRow, len(c.pages))
+	for i, p := range c.pages {
+		rows[i] = BookRow{
+			BookNumber: i + 1,
+			Pages:      p,
+			Category:   p.Category(),
+		}
+	}
+
+	switch order {
+	case OrderPagesAsc:
+		sort.SliceStable(rows, func(i, j int) bool {
+			return rows[i].Pages < rows[j].Pages
+		})
+	case OrderPagesDesc:
+		sort.SliceStable(rows, func(i, j int) bool {
+			return rows[i].Pages > rows[j].Pages
+		})
+	case OrderOriginal:
+	}
+
+	return rows, nil
 }
