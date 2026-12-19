@@ -233,3 +233,170 @@ func TestZeroBookCatalogAnalyze(t *testing.T) {
 		t.Fatal("очікувалася помилка при аналізі нульового BookCatalog, але err == nil")
 	}
 }
+
+func TestValidateOrder(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    SortOrder
+		wantErr bool
+	}{
+		{name: "original", raw: "original", want: OrderOriginal},
+		{name: "pages-asc", raw: "pages-asc", want: OrderPagesAsc},
+		{name: "pages-desc", raw: "pages-desc", want: OrderPagesDesc},
+		{name: "порожній рядок", raw: "", wantErr: true},
+		{name: "невідоме значення", raw: "asc", wantErr: true},
+		{name: "неправильний регістр", raw: "PAGES-ASC", wantErr: true},
+		{name: "зайвий пробіл", raw: " original", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ValidateOrder(tc.raw)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("очікувалася помилка для %q, але отримано %q", tc.raw, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("несподівана помилка для %q: %v", tc.raw, err)
+			}
+			if got != tc.want {
+				t.Errorf("очікувалося %q, отримано %q", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestBookRows(t *testing.T) {
+	rawPages := []int{400, 150, 401, 400, 150, 801}
+	catalog, err := NewBookCatalog("history", rawPages)
+	if err != nil {
+		t.Fatalf("NewBookCatalog повернув несподівану помилку: %v", err)
+	}
+
+	tests := []struct {
+		name  string
+		order SortOrder
+		want  []BookRow
+	}{
+		{
+			name:  "original зберігає вихідний порядок",
+			order: OrderOriginal,
+			want: []BookRow{
+				{BookNumber: 1, Pages: 400, Category: CategoryMedium},
+				{BookNumber: 2, Pages: 150, Category: CategoryShort},
+				{BookNumber: 3, Pages: 401, Category: CategoryLarge},
+				{BookNumber: 4, Pages: 400, Category: CategoryMedium},
+				{BookNumber: 5, Pages: 150, Category: CategoryShort},
+				{BookNumber: 6, Pages: 801, Category: CategoryVeryLarge},
+			},
+		},
+		{
+			name:  "pages-asc сортує стабільно",
+			order: OrderPagesAsc,
+			want: []BookRow{
+				{BookNumber: 2, Pages: 150, Category: CategoryShort},
+				{BookNumber: 5, Pages: 150, Category: CategoryShort},
+				{BookNumber: 1, Pages: 400, Category: CategoryMedium},
+				{BookNumber: 4, Pages: 400, Category: CategoryMedium},
+				{BookNumber: 3, Pages: 401, Category: CategoryLarge},
+				{BookNumber: 6, Pages: 801, Category: CategoryVeryLarge},
+			},
+		},
+		{
+			name:  "pages-desc сортує стабільно",
+			order: OrderPagesDesc,
+			want: []BookRow{
+				{BookNumber: 6, Pages: 801, Category: CategoryVeryLarge},
+				{BookNumber: 3, Pages: 401, Category: CategoryLarge},
+				{BookNumber: 1, Pages: 400, Category: CategoryMedium},
+				{BookNumber: 4, Pages: 400, Category: CategoryMedium},
+				{BookNumber: 2, Pages: 150, Category: CategoryShort},
+				{BookNumber: 5, Pages: 150, Category: CategoryShort},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := catalog.BookRows(tc.order)
+			if err != nil {
+				t.Fatalf("BookRows(%q) повернув несподівану помилку: %v", tc.order, err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("BookRows(%q):\n  очікувалося: %+v\n  отримано:    %+v", tc.order, tc.want, got)
+			}
+		})
+	}
+}
+
+func TestBookRowsPreservesCatalogOrder(t *testing.T) {
+	rawPages := []int{400, 150, 401, 400, 150, 801}
+	catalog, err := NewBookCatalog("history", rawPages)
+	if err != nil {
+		t.Fatalf("NewBookCatalog повернув несподівану помилку: %v", err)
+	}
+
+	asc, err := catalog.BookRows(OrderPagesAsc)
+	if err != nil {
+		t.Fatalf("BookRows(OrderPagesAsc) повернув помилку: %v", err)
+	}
+	if _, err := catalog.BookRows(OrderPagesDesc); err != nil {
+		t.Fatalf("BookRows(OrderPagesDesc) повернув помилку: %v", err)
+	}
+
+	asc[0].Pages = 9999
+
+	orig, err := catalog.BookRows(OrderOriginal)
+	if err != nil {
+		t.Fatalf("BookRows(OrderOriginal) повернув помилку: %v", err)
+	}
+	wantOrig := []BookRow{
+		{BookNumber: 1, Pages: 400, Category: CategoryMedium},
+		{BookNumber: 2, Pages: 150, Category: CategoryShort},
+		{BookNumber: 3, Pages: 401, Category: CategoryLarge},
+		{BookNumber: 4, Pages: 400, Category: CategoryMedium},
+		{BookNumber: 5, Pages: 150, Category: CategoryShort},
+		{BookNumber: 6, Pages: 801, Category: CategoryVeryLarge},
+	}
+	if !reflect.DeepEqual(orig, wantOrig) {
+		t.Errorf("порядок BookCatalog змінився:\n  очікувалося: %+v\n  отримано:    %+v", wantOrig, orig)
+	}
+
+	report, err := catalog.Analyze()
+	if err != nil {
+		t.Fatalf("Analyze повернув помилку: %v", err)
+	}
+	wantBoundary := []BoundaryHit{
+		{BookNumber: 1, Pages: 400},
+		{BookNumber: 2, Pages: 150},
+		{BookNumber: 3, Pages: 401},
+		{BookNumber: 4, Pages: 400},
+		{BookNumber: 5, Pages: 150},
+		{BookNumber: 6, Pages: 801},
+	}
+	if !reflect.DeepEqual(report.BoundaryHits, wantBoundary) {
+		t.Errorf("BoundaryHits після сортування змінилися:\n  очікувалося: %+v\n  отримано:    %+v", wantBoundary, report.BoundaryHits)
+	}
+}
+
+func TestBookRowsErrors(t *testing.T) {
+	catalog, err := NewBookCatalog("history", []int{100, 200, 300, 400, 500})
+	if err != nil {
+		t.Fatalf("NewBookCatalog повернув несподівану помилку: %v", err)
+	}
+
+	if _, err := catalog.BookRows(SortOrder("invalid")); err == nil {
+		t.Error("очікувалася помилка для невалідного порядку сортування")
+	}
+	if _, err := catalog.BookRows(SortOrder("")); err == nil {
+		t.Error("очікувалася помилка для порожнього порядку сортування")
+	}
+
+	var empty BookCatalog
+	if _, err := empty.BookRows(OrderOriginal); err == nil {
+		t.Error("очікувалася помилка при виклику BookRows на нульовому BookCatalog")
+	}
+}
