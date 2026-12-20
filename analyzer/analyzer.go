@@ -246,3 +246,17 @@ func (c BookCatalog) Analyze() (CatalogReport, error) {
 		Duplicates:   c.duplicateStats(),
 	}, nil
 }
+
+
+
+// Pages повертає захисну копію кількості сторінок книг у початковому порядку.
+// Копіювання захищає внутрішній зріз BookCatalog від зовнішніх змін.
+func (c BookCatalog) Pages() []PageCount {
+	if len(c.pages) == 0 {
+		return nil
+	}
+
+	copied := make([]PageCount, len(c.pages))
+	copy(copied, c.pages)
+	return copied
+}

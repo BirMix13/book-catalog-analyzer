@@ -233,3 +233,40 @@ func TestZeroBookCatalogAnalyze(t *testing.T) {
 		t.Fatal("очікувалася помилка при аналізі нульового BookCatalog, але err == nil")
 	}
 }
+
+
+func TestBookCatalogPagesDefensiveCopy(t *testing.T) {
+	raw := []int{300, 100, 300, 450, 900}
+	catalog, err := NewBookCatalog("history", raw)
+	if err != nil {
+		t.Fatalf("NewBookCatalog повернув несподівану помилку: %v", err)
+	}
+
+	want := []PageCount{300, 100, 300, 450, 900}
+	got := catalog.Pages()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Pages(): очікувалося %v, отримано %v", want, got)
+	}
+
+	// Змінюємо повернутий зріз і перевіряємо, що внутрішній стан каталогу не постраждав.
+	got[0] = 9999
+
+	gotAfter := catalog.Pages()
+	if !reflect.DeepEqual(gotAfter, want) {
+		t.Errorf("Pages() після зовнішньої зміни: очікувалося %v, отримано %v", want, gotAfter)
+	}
+
+	report, err := catalog.Analyze()
+	if err != nil {
+		t.Fatalf("Analyze повернув несподівану помилку: %v", err)
+	}
+	const wantSum PageCount = 2050
+	if report.SumPages != wantSum {
+		t.Errorf("SumPages після зовнішньої зміни повернутого зрізу: очікувалося %d, отримано %d", wantSum, report.SumPages)
+	}
+
+	var empty BookCatalog
+	if gotEmpty := empty.Pages(); gotEmpty != nil {
+		t.Errorf("Pages() для нульового BookCatalog: очікувалося nil, отримано %v", gotEmpty)
+	}
+}
