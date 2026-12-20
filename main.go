@@ -74,6 +74,8 @@ func runWithDeps(args []string, stdout, stderr io.Writer, d deps) int {
 	switch subcmd {
 	case "analyze":
 		return runAnalyze(subArgs, stdout, stderr, d)
+	case "export-boundaries":
+		return runExportBoundaries(subArgs, stdout, stderr)
 	case "help", "-h", "--help":
 		if len(subArgs) > 0 {
 			fmt.Fprintf(stderr, "Помилка: підкоманда help не приймає додаткових аргументів (%v).\n", subArgs)
@@ -117,6 +119,8 @@ func printUsage(w io.Writer) {
 	fmt.Fprintf(w, "  %s analyze --mode offline\n", appName)
 	fmt.Fprintf(w, "  %s analyze --mode offline --input %s --report report-offline.html\n", appName, defaultDatasetPath)
 	fmt.Fprintf(w, "  %s analyze -h\n", appName)
+	fmt.Fprintln(w, "  export-boundaries  Експортувати книги на межах категорій у JSON")
+	fmt.Fprintf(w, "  %s export-boundaries --input %s --output boundaries.json\n", appName, defaultDatasetPath)
 }
 
 func parseAnalyzeArgs(args []string, stdout, stderr io.Writer) (analyzeConfig, int, bool) {
@@ -420,4 +424,135 @@ func printReport(w io.Writer, analysis analyzer.CatalogReport, mode string, ds s
 			fmt.Fprintf(w, "HTML-звіт створено: %s\n", reportPath)
 		}
 	}
+}
+
+
+
+type exportBoundariesConfig struct {
+	inputPath  string
+	outputPath string
+}
+
+func parseExportBoundariesArgs(args []string, stdout, stderr io.Writer) (exportBoundariesConfig, int, bool) {
+	fs := flag.NewFlagSet("export-boundaries", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {}
+
+	inputPath := fs.String("input", defaultDatasetPath, "шлях вхідного JSON-файла (необов'язковий; типово dataset.json)")
+	outputPath := fs.String("output", "", "шлях нового JSON-файла з межами (обов'язковий, без перезапису)")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printExportBoundariesUsage(stdout, fs)
+			return exportBoundariesConfig{}, exitOK, false
+		}
+		printExportBoundariesUsage(stderr, fs)
+		return exportBoundariesConfig{}, exitUsageErr, false
+	}
+
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "Помилка: зайві позиційні аргументи: %v\n", fs.Args())
+		printExportBoundariesUsage(stderr, fs)
+		return exportBoundariesConfig{}, exitUsageErr, false
+	}
+
+	visited := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+
+	if visited["input"] && strings.TrimSpace(*inputPath) == "" {
+		fmt.Fprintln(stderr, "Помилка аргументів: прапорець --input не може бути порожнім.")
+		return exportBoundariesConfig{}, exitUsageErr, false
+	}
+	if !visited["output"] {
+		fmt.Fprintln(stderr, "Помилка: обов'язковий прапорець --output.")
+		printExportBoundariesUsage(stderr, fs)
+		return exportBoundariesConfig{}, exitUsageErr, false
+	}
+	if strings.TrimSpace(*outputPath) == "" {
+		fmt.Fprintln(stderr, "Помилка аргументів: прапорець --output не може бути порожнім.")
+		return exportBoundariesConfig{}, exitUsageErr, false
+	}
+
+	same, err := storage.SamePath(*inputPath, *outputPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "Помилка перевірки шляхів: %v\n", err)
+		return exportBoundariesConfig{}, exitRunErr, false
+	}
+	if same {
+		fmt.Fprintln(stderr, "Помилка аргументів: шляхи --input і --output не можуть вказувати на один файл.")
+		return exportBoundariesConfig{}, exitUsageErr, false
+	}
+
+	return exportBoundariesConfig{
+		inputPath:  *inputPath,
+		outputPath: *outputPath,
+	}, exitOK, true
+}
+
+func printExportBoundariesUsage(w io.Writer, fs *flag.FlagSet) {
+	fmt.Fprintln(w, "Використання:")
+	fmt.Fprintf(w, "  %s export-boundaries [--input PATH] --output PATH\n\n", appName)
+	fmt.Fprintln(w, "Прапорці:")
+	prevOutput := fs.Output()
+	fs.SetOutput(w)
+	fs.PrintDefaults()
+	fs.SetOutput(prevOutput)
+	fmt.Fprintf(w, "\nТиповий шлях --input: %s (від поточного робочого каталогу). Наявний файл --output не перезаписується.\n", defaultDatasetPath)
+}
+
+func runExportBoundaries(args []string, stdout, stderr io.Writer) int {
+	cfg, code, ok := parseExportBoundariesArgs(args, stdout, stderr)
+	if !ok {
+		return code
+	}
+
+	ds, err := storage.LoadDatasetFile(cfg.inputPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "Помилка отримання даних: %v\n", err)
+		return exitRunErr
+	}
+
+	catalog, err := analyzer.NewBookCatalog(ds.Subject, ds.Pages)
+	if err != nil {
+		fmt.Fprintf(stderr, "Помилка перевірки даних: %v\n", err)
+		return exitRunErr
+	}
+
+	analysis, err := catalog.Analyze()
+	if err != nil {
+		fmt.Fprintf(stderr, "Помилка аналізу: %v\n", err)
+		return exitRunErr
+	}
+
+	// Початкові 1-базові номери книжок (BookNumber) і порядок записів беруться прямо з аналізатора.
+	books := make([]storage.BoundaryBook, 0, len(analysis.BoundaryHits))
+	for _, hit := range analysis.BoundaryHits {
+		books = append(books, storage.BoundaryBook{
+			Index: hit.BookNumber,
+			Pages: int(hit.Pages),
+		})
+	}
+
+	payload := storage.BoundaryExport{
+		Subject: analysis.Subject,
+		Unit:    ds.Unit,
+		Books:   books,
+	}
+
+	jsonBytes, err := storage.EncodeBoundaryExport(payload)
+	if err != nil {
+		fmt.Fprintf(stderr, "Помилка підготовки JSON: %v\n", err)
+		return exitRunErr
+	}
+
+	if err := storage.WriteNew(cfg.outputPath, jsonBytes); err != nil {
+		fmt.Fprintf(stderr, "Помилка збереження JSON-файла меж: %v\n", err)
+		return exitRunErr
+	}
+
+	fmt.Fprintf(stdout, "Експортовано граничних книг: %d\n", len(books))
+	fmt.Fprintf(stdout, "JSON-файл меж збережено: %s\n", cfg.outputPath)
+	return exitOK
 }

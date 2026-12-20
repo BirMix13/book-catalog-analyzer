@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -585,4 +586,283 @@ func TestCLIGeneratorErrorsAndLengthMismatch(t *testing.T) {
 	if len(entries) != 0 {
 		t.Errorf("при помилці генератора не повинні створюватися файли, знайдено: %v", entries)
 	}
+}
+
+
+
+
+func TestCLIExportBoundaries(t *testing.T) {
+	createDataset := func(t *testing.T, path, subject string, pages []int) {
+		t.Helper()
+		fg := &fakeGenerator{pages: pages}
+		var out, errBuf bytes.Buffer
+		code := runWithDeps(
+			[]string{
+				"analyze", "--mode", "online",
+				"--count", fmt.Sprintf("%d", len(pages)),
+				"--subject", subject,
+				"--save", path,
+			},
+			&out, &errBuf, fg.deps(),
+		)
+		if code != exitOK {
+			t.Fatalf("не вдалося підготувати %q: code=%d, stderr=%s", path, code, errBuf.String())
+		}
+	}
+
+	t.Run("зберігає початкові номери і порядок як у прикладі", func(t *testing.T) {
+		dir := t.TempDir()
+		inputPath := filepath.Join(dir, "dataset.json")
+		outputPath := filepath.Join(dir, "boundaries.json")
+		createDataset(t, inputPath, "history", []int{400, 250, 401, 400, 500})
+
+		origJSON, err := os.ReadFile(inputPath)
+		if err != nil {
+			t.Fatalf("ReadFile(input): %v", err)
+		}
+
+		noGen := &fakeGenerator{err: errors.New("генератор не повинен викликатися")}
+		var stdout, stderr bytes.Buffer
+		code := runWithDeps(
+			[]string{"export-boundaries", "--input", inputPath, "--output", outputPath},
+			&stdout, &stderr, noGen.deps(),
+		)
+		if code != exitOK {
+			t.Fatalf("очікувався код %d, отримано %d (stderr: %s)", exitOK, code, stderr.String())
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("stderr мав бути порожнім, отримано: %s", stderr.String())
+		}
+		if noGen.totalCalls() != 0 {
+			t.Errorf("генератор не повинен викликатися (викликів: %d)", noGen.totalCalls())
+		}
+
+		raw, err := os.ReadFile(outputPath)
+		if err != nil {
+			t.Fatalf("ReadFile(output): %v", err)
+		}
+		var got storage.BoundaryExport
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatalf("json.Unmarshal: %v", err)
+		}
+
+		want := []storage.BoundaryBook{
+			{Index: 1, Pages: 400},
+			{Index: 3, Pages: 401},
+			{Index: 4, Pages: 400},
+		}
+		if got.Subject != "history" || got.Unit != "pages" {
+			t.Fatalf("очікувалися (history, pages), отримано (%q, %q)", got.Subject, got.Unit)
+		}
+		if len(got.Books) != len(want) {
+			t.Fatalf("очікувалося %d книг, отримано %d: %+v", len(want), len(got.Books), got.Books)
+		}
+		for i := range want {
+			if got.Books[i] != want[i] {
+				t.Errorf("books[%d]: очікувалося %+v, отримано %+v", i, want[i], got.Books[i])
+			}
+		}
+
+		afterJSON, err := os.ReadFile(inputPath)
+		if err != nil || !bytes.Equal(origJSON, afterJSON) {
+			t.Fatalf("вхідний файл dataset.json не повинен змінюватися (err=%v)", err)
+		}
+	})
+
+	t.Run("усі шість меж у вихідному порядку", func(t *testing.T) {
+		dir := t.TempDir()
+		inputPath := filepath.Join(dir, "dataset.json")
+		outputPath := filepath.Join(dir, "boundaries.json")
+		createDataset(t, inputPath, "science", []int{150, 200, 151, 400, 401, 800, 801, 900})
+
+		noGen := &fakeGenerator{err: errors.New("генератор не повинен викликатися")}
+		var stdout, stderr bytes.Buffer
+		code := runWithDeps(
+			[]string{"export-boundaries", "--input", inputPath, "--output", outputPath},
+			&stdout, &stderr, noGen.deps(),
+		)
+		if code != exitOK {
+			t.Fatalf("очікувався код 0, отримано %d (stderr: %s)", code, stderr.String())
+		}
+
+		raw, err := os.ReadFile(outputPath)
+		if err != nil {
+			t.Fatalf("ReadFile(output): %v", err)
+		}
+		var got storage.BoundaryExport
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatalf("json.Unmarshal: %v", err)
+		}
+		want := []storage.BoundaryBook{
+			{Index: 1, Pages: 150},
+			{Index: 3, Pages: 151},
+			{Index: 4, Pages: 400},
+			{Index: 5, Pages: 401},
+			{Index: 6, Pages: 800},
+			{Index: 7, Pages: 801},
+		}
+		if len(got.Books) != len(want) {
+			t.Fatalf("очікувалося %d книг, отримано %d", len(want), len(got.Books))
+		}
+		for i := range want {
+			if got.Books[i] != want[i] {
+				t.Errorf("books[%d]: очікувалося %+v, отримано %+v", i, want[i], got.Books[i])
+			}
+		}
+	})
+
+	t.Run("без граничних значень повертає порожній масив []", func(t *testing.T) {
+		dir := t.TempDir()
+		inputPath := filepath.Join(dir, "dataset.json")
+		outputPath := filepath.Join(dir, "boundaries.json")
+		createDataset(t, inputPath, "fiction", []int{100, 200, 300, 500, 900})
+
+		noGen := &fakeGenerator{err: errors.New("генератор не повинен викликатися")}
+		var stdout, stderr bytes.Buffer
+		code := runWithDeps(
+			[]string{"export-boundaries", "--input", inputPath, "--output", outputPath},
+			&stdout, &stderr, noGen.deps(),
+		)
+		if code != exitOK {
+			t.Fatalf("очікувався код 0, отримано %d (stderr: %s)", code, stderr.String())
+		}
+
+		raw, err := os.ReadFile(outputPath)
+		if err != nil {
+			t.Fatalf("ReadFile(output): %v", err)
+		}
+		if strings.Contains(string(raw), "null") {
+			t.Fatalf("JSON не повинен містити null:\n%s", string(raw))
+		}
+		var got storage.BoundaryExport
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatalf("json.Unmarshal: %v", err)
+		}
+		if got.Books == nil || len(got.Books) != 0 {
+			t.Fatalf("очікувався порожній зріз [], отримано %#v", got.Books)
+		}
+	})
+
+	t.Run("типовий --input dataset.json і довідка -h", func(t *testing.T) {
+		dir := t.TempDir()
+		createDataset(t, filepath.Join(dir, defaultDatasetPath), "history", []int{150, 250, 300, 401, 500})
+
+		origDir, err := os.Getwd()
+		if err != nil {
+			t.Fatalf("os.Getwd: %v", err)
+		}
+		if err := os.Chdir(dir); err != nil {
+			t.Fatalf("os.Chdir: %v", err)
+		}
+		t.Cleanup(func() {
+			if chErr := os.Chdir(origDir); chErr != nil {
+				t.Errorf("не вдалося повернутися до %q: %v", origDir, chErr)
+			}
+		})
+
+		noGen := &fakeGenerator{err: errors.New("генератор не повинен викликатися")}
+		var helpOut, helpErr bytes.Buffer
+		if code := runWithDeps([]string{"export-boundaries", "-h"}, &helpOut, &helpErr, noGen.deps()); code != exitOK {
+			t.Fatalf("export-boundaries -h повернув код %d", code)
+		}
+		if helpErr.Len() != 0 {
+			t.Errorf("stderr для -h мав бути порожнім, отримано: %s", helpErr.String())
+		}
+		for _, part := range []string{"--input", "--output", defaultDatasetPath} {
+			if !strings.Contains(helpOut.String(), part) {
+				t.Errorf("у довідці відсутній фрагмент %q", part)
+			}
+		}
+
+		var out, errBuf bytes.Buffer
+		if code := runWithDeps([]string{"export-boundaries", "--output", "out.json"}, &out, &errBuf, noGen.deps()); code != exitOK {
+			t.Fatalf("типовий --input завершився кодом %d (stderr: %s)", code, errBuf.String())
+		}
+		if _, err := os.Stat(filepath.Join(dir, "out.json")); err != nil {
+			t.Fatalf("очікувався створений файл out.json: %v", err)
+		}
+	})
+
+	t.Run("помилки аргументів CLI", func(t *testing.T) {
+		dir := t.TempDir()
+		outPath := filepath.Join(dir, "out.json")
+		samePath := filepath.Join(dir, "same.json")
+
+		cases := []struct {
+			name string
+			args []string
+		}{
+			{name: "без --output", args: []string{"export-boundaries", "--input", "dataset.json"}},
+			{name: "порожній --output", args: []string{"export-boundaries", "--output", "   "}},
+			{name: "порожній --input", args: []string{"export-boundaries", "--input", "", "--output", outPath}},
+			{name: "однакові --input і --output", args: []string{"export-boundaries", "--input", samePath, "--output", samePath}},
+			{name: "зайвий позиційний аргумент", args: []string{"export-boundaries", "--output", outPath, "extra"}},
+			{name: "невідомий прапорець", args: []string{"export-boundaries", "--unknown"}},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				noGen := &fakeGenerator{err: errors.New("генератор не повинен викликатися")}
+				var stdout, stderr bytes.Buffer
+				code := runWithDeps(tc.args, &stdout, &stderr, noGen.deps())
+				if code != exitUsageErr || stdout.Len() != 0 || stderr.Len() == 0 {
+					t.Fatalf("очікувався код 2 і помилка в stderr (code=%d, stdout=%q, stderr=%q)",
+						code, stdout.String(), stderr.String())
+				}
+				if noGen.totalCalls() != 0 {
+					t.Errorf("генератор не повинен викликатися")
+				}
+				entries, err := os.ReadDir(dir)
+				if err != nil || len(entries) != 0 {
+					t.Errorf("файли не повинні створюватися (entries=%v, err=%v)", entries, err)
+				}
+			})
+		}
+	})
+
+	t.Run("помилки файлів і захист від перезапису", func(t *testing.T) {
+		dir := t.TempDir()
+		validInput := filepath.Join(dir, "valid.json")
+		createDataset(t, validInput, "history", []int{150, 200, 300, 400, 500})
+
+		brokenInput := filepath.Join(dir, "broken.json")
+		if err := os.WriteFile(brokenInput, []byte("{broken"), 0o600); err != nil {
+			t.Fatalf("WriteFile(broken): %v", err)
+		}
+
+		existingOutput := filepath.Join(dir, "existing.json")
+		if err := os.WriteFile(existingOutput, []byte("keep-me"), 0o600); err != nil {
+			t.Fatalf("WriteFile(existing): %v", err)
+		}
+
+		cases := []struct {
+			name string
+			args []string
+		}{
+			{name: "відсутній вхідний файл", args: []string{"export-boundaries", "--input", filepath.Join(dir, "missing.json"), "--output", filepath.Join(dir, "a.json")}},
+			{name: "пошкоджений JSON", args: []string{"export-boundaries", "--input", brokenInput, "--output", filepath.Join(dir, "b.json")}},
+			{name: "наявний вихідний файл", args: []string{"export-boundaries", "--input", validInput, "--output", existingOutput}},
+			{name: "відсутній батьківський каталог", args: []string{"export-boundaries", "--input", validInput, "--output", filepath.Join(dir, "absent", "c.json")}},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				noGen := &fakeGenerator{err: errors.New("генератор не повинен викликатися")}
+				var stdout, stderr bytes.Buffer
+				code := runWithDeps(tc.args, &stdout, &stderr, noGen.deps())
+				if code != exitRunErr || stdout.Len() != 0 || stderr.Len() == 0 {
+					t.Fatalf("очікувався код 1 і помилка в stderr (code=%d, stdout=%q, stderr=%q)",
+						code, stdout.String(), stderr.String())
+				}
+				if noGen.totalCalls() != 0 {
+					t.Errorf("генератор не повинен викликатися")
+				}
+			})
+		}
+
+		got, err := os.ReadFile(existingOutput)
+		if err != nil || string(got) != "keep-me" {
+			t.Fatalf("наявний файл було змінено: %q, err=%v", got, err)
+		}
+	})
 }
