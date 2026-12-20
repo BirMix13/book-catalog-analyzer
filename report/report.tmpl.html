@@ -96,16 +96,33 @@
         font-variant-numeric: tabular-nums;
       }
 
+      .meta-time {
+      font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+      font-size: 0.88rem;
+    }
+
       .badge {
-        display: inline-block;
-        padding: 2px 8px;
-        border-radius: 999px;
-        font-size: 0.82rem;
-        font-weight: 600;
-        background: #e6f4f1;
-        color: #0f5f58;
-        border: 1px solid #b8e0d8;
-      }
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      background: #e2e8f0;
+      color: #334155;
+      border: 1px solid #cbd5e1;
+    }
+
+      .badge-online {
+      background: #e6f4f1;
+      color: #0f5f58;
+      border-color: #b8e0d8;
+    }
+
+      .badge-offline {
+      background: #e8eef8;
+      color: #1e3a5f;
+      border-color: #c2d2ea;
+    }
 
       .cards {
         display: grid;
@@ -115,32 +132,41 @@
       }
 
       .card {
-        background: #f1f7f8;
-        border: 1px solid #ccdde1;
-        border-radius: 6px;
-        padding: 14px 16px;
-      }
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: #f1f7f8;
+      border: 1px solid #ccdde1;
+      border-radius: 6px;
+      padding: 14px 14px;
+    }
 
-      .card-label {
-        display: block;
-        font-size: 0.82rem;
-        color: #475569;
-      }
+    .card-label {
+      display: block;
+      font-size: 0.82rem;
+      color: #475569;
+    }
 
-      .card-value {
-        display: block;
-        margin-top: 6px;
-        font-size: 1.55rem;
-        font-weight: 700;
-        color: #172b46;
-        font-variant-numeric: tabular-nums;
-      }
+    .card-value {
+      display: block;
+      margin-top: 8px;
+      font-size: clamp(1.2rem, 2vw, 1.45rem);
+      font-weight: 700;
+      color: #172b46;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
 
-      .card-unit {
-        font-size: 0.82rem;
-        font-weight: 500;
-        color: #475569;
-      }
+    .card-unit {
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: #475569;
+      white-space: nowrap;
+    }
+
+    tr.zero-row td {
+      color: #64748b;
+    }
 
       .two-col {
         display: grid;
@@ -316,21 +342,21 @@
             <dd><span class="badge">{{.Origin}}</span></dd>
           </div>
           <div class="meta-item">
-            <dt>Режим запуску</dt>
-            <dd><span class="badge">{{.ModeLabel}}</span></dd>
-          </div>
+          <dt>Режим запуску</dt>
+          <dd><span class="badge badge-{{.Mode}}">{{.ModeLabel}}</span></dd>
+        </div>
           <div class="meta-item">
             <dt>Seed генерації</dt>
             <dd>{{.SeedLabel}}</dd>
           </div>
           <div class="meta-item">
-            <dt>Час отримання даних</dt>
-            <dd>{{.CollectedAt}}</dd>
-          </div>
-          <div class="meta-item">
-            <dt>Час формування звіту</dt>
-            <dd>{{.GeneratedAt}}</dd>
-          </div>
+          <dt>Час отримання даних</dt>
+          <dd class="meta-time">{{.CollectedAt}}</dd>
+        </div>
+        <div class="meta-item">
+          <dt>Час формування звіту</dt>
+          <dd class="meta-time">{{.GeneratedAt}}</dd>
+        </div>
           <div class="meta-item">
             <dt>Схема / одиниці</dt>
             <dd>v{{.SchemaVersion}} · {{.Unit}} (стор.)</dd>
@@ -394,13 +420,13 @@
                 </tr>
               </thead>
               <tbody>
-                {{range .Categories}}
-                <tr>
-                  <td>{{.Category}}</td>
-                  <td class="num">{{.Count}}</td>
-                </tr>
-                {{end}}
-              </tbody>
+              {{range .Categories}}
+              <tr{{if eq .Count 0}} class="zero-row"{{end}}>
+                <td>{{.Category}}</td>
+                <td class="num">{{.Count}}</td>
+              </tr>
+              {{end}}
+            </tbody>
             </table>
           </div>
         </section>
